@@ -16,6 +16,8 @@ set cursorline                              " highlight the cursor line
 set scrolloff=10
 set complete+=kspell                        " autocompletion with spellcheck
 set foldmethod=manual
+set foldlevel=99
+set ruler                                   " display the cursor position on the last column of the line
 set modeline                                " enable vim modelines
 set number                                  " enable line numbers
 set relativenumber                          " relative line numbers
@@ -26,7 +28,7 @@ set softtabstop=4                           " spaces to enter for each tab
 set shiftwidth=4                            " amount of spaces for indentation
 set shortmess+=aAcIws                       " Hide or shorten certain messages
 set splitbelow splitright                   " split on the right instead of below
-set rtp+=/usr/lib/python3.13/site-packages/powerline/bindings/vim
+set rtp+=/usr/lib/python3.14/site-packages/powerline/bindings/vim
 set wildmode=longest,list,full              " Enable autocompletion ctrl+n to activate
 
 let g:netrw_banner = 0
@@ -39,10 +41,14 @@ let g:NERDTreeChDirMode     = 2
 let g:NERDTreeIgnore        = ['\~$', '\.swp$', '\.o$', '\.hi$']
 let g:NERDTreeSortOrder     = ['^__\.py$', '\/$', '*', '\~$']
 let g:NERDTreeShowBookmarks = 1
+let g:NERDTreeShowHidden    = 1
 let g:NERDTreeMinimalUI     = 1
+let g:NERDTreeWinSize       = 40
+" <F9> - Toggle NERDTree file explorer
 nnoremap <silent> <F9> :NERDTreeToggle<CR>
 
 let g:powerline_pycmd="py3"
+let g:indentLine_enable = 0
 let g:indentLine_color_term = 21
 let g:indentLine_color_tty_light = 7
 let g:indentLine_color_dark = 1
@@ -52,7 +58,7 @@ let g:indentLine_char_list = ['|', '¦', '┆', '┊']
 let g:UltiSnipsExpandTrigger="<tab>" " Trigger to expand snippets
 let g:UltiSnipsJumpForwardTrigger="<c-j>" " Jump to next placeholder
 let g:UltiSnipsJumpBackwardTrigger="<c-k>" " Jump to previous placeholder
-" let g:UltiSnipsSnippetDirectories=["UltiSnips", "~/.config/vim/snippets/sh_snippets"]
+" let g:UltiSnipsSnippetDirectories="UltiSnips"
 
 " ------ leader mapping ------
 let g:mapleader = "\<Space>"
@@ -67,11 +73,10 @@ endif
 
 syntax on
 set linebreak breakindent
-set list listchars=tab:>>,trail:~
 
 " COLORSCHEMES
 try
-    colorscheme nord
+    colorscheme vim-like
 catch
     colorscheme slate
 endtry
@@ -82,7 +87,6 @@ augroup CustomCursorLine
 augroup END
 
 set laststatus=2
-set termguicolors
 let g:rehash256 = 1
 set noshowmode
 
@@ -100,6 +104,8 @@ Plug 'prabirshrestha/asyncomplete-file.vim'
 Plug 'prabirshrestha/asyncomplete-ultisnips.vim'
 Plug 'prabirshrestha/asyncomplete-tags.vim'
 Plug 'junegunn/vim-easy-align'
+Plug 'junegunn/fzf' , { 'do': { -> fzf#install() } }
+Plug 'junegunn/fzf.vim'
 Plug 'preservim/nerdtree', { 'on': 'NERDTreeToggle' }
 Plug 'SirVer/ultisnips'
 Plug 'honza/vim-snippets'
@@ -163,8 +169,9 @@ endfunction
 
 " AirLine config
 let g:airline_powerline_fonts = 1
+let g:airline_detect_paste = 1
 let g:airline#extensions#tabline#enabled = 1
-let g:airline_theme='nord_minimal'
+let g:airline_theme='term'
 if !exists('g:airline_symbols')
     let g:airline_symbols = {}
     let g:airline_left_sep = ''
@@ -177,6 +184,29 @@ if !exists('g:airline_symbols')
     let g:airline_symbols.maxlinenr = ''
     let g:airline_symbols.dirty='⚡'
 endif
+
+" fzf styling
+let g:fzf_colors =
+\ { 'fg':      ['fg', 'Normal'],
+  \ 'bg':      ['bg', 'Normal'],
+  \ 'hl':      ['hl', 'Comment'],
+  \ 'fg+':     ['fg', 'CursorLine', 'CursorColumn', 'Normal'],
+  \ 'bg+':     ['bg', 'CursorLine', 'CursorColumn'],
+  \ 'hl+':     ['fg', 'Statement'],
+  \ 'info':    ['fg', 'PreProc'],
+  \ 'border':  ['fg', 'Ignore'],
+  \ 'prompt':  ['fg', 'Conditional'],
+  \ 'pointer': ['fg', 'Exception'],
+  \ 'marker':  ['fg', 'Keyword'],
+  \ 'spinner': ['fg', 'Label'],
+  \ 'header':  ['fg', 'Comment'] }
+
+autocmd! FileType fzf
+autocmd FileType fzf set laststatus=0 noshowmode noruler
+  \| autocmd BufLeave <buffer> set laststatus=2 showmode ruler
+" }}}
+" {{{ statusline
+hi User1 ctermbg=red   ctermfg=black  guibg=red   guifg=black
 
 set omnifunc=syntaxcomplete#Complete
 inoremap <expr> <Tab>   pumvisible() ? "\<C-n>" : "\<Tab>"
@@ -201,16 +231,21 @@ function! StripTrailingWhitespace()
     call setpos('.', _p)
 endfunction
 
+" Terminal and display settings
+
 if $TERM !=? 'linux'
     set termguicolors
+    set list listchars=tab:>>,trail:~
     if !has('nvim') && !($TERM =~? 'xterm' || &term =~? 'xterm')
         let $TERM = 'xterm-256color'
         let &term = 'xterm-256color'
     endif
-    if has('multi_byte') && $TERM !=? 'linux'
+    if has('multi_byte')
         set listchars=tab:»»,trail:•
         set fillchars=vert:┃ showbreak=↪
     endif
+else
+    set list listchars=tab:>>,trail:~
 endif
 
 if !has('nvim')
@@ -226,42 +261,68 @@ if !has('nvim')
 endif
 
 " ------ commands ------
-nnoremap <expr> <F2> &foldlevel ? 'zM' : 'zR'
-command! D Explore
-"command! R call <SID>ranger()
 command! Q call <SID>quitbuffer()
 command! -nargs=1 B :call <SID>bufferselect("<args>")
 command! W execute 'silent w !sudo tee % >/dev/null' | edit!
 
 " ----- Basic keymaps -----
-" fix mixed indentation
+" Fzf stuff
+map <C-b> :Buffers<cr>
+map <leader>f :Files<cr>
+map <leader>l :Lines<cr>
+
+" Redraw the screen to turn off search highlighting
+nnoremap <C-X> :nohl<CR><C-X>
+" <F2> - Toggle fold all/unfold all
+nnoremap <expr> <F2> &foldlevel ? 'zM' : 'zR'
+" <F7> - Fix mixed indentation (auto-indent entire file)
 map <F7> gg=G<C-o><C-o>
+" <Leader>b - Fuzzy buffer select by name pattern
 nnoremap <Leader>b :let b:buf = input('Match: ')<Bar>call <SID>bufferselect(b:buf)<CR>
+" <C-j/k/l/h> - Navigate between split windows
 nnoremap <C-j> <C-W><C-j>
 nnoremap <C-k> <C-W><C-k>
 nnoremap <C-l> <C-W><C-l>
 nnoremap <C-h> <C-W><C-h>
+" 0 - Jump to first non-blank character
 nnoremap 0 ^
+" Y - Yank from cursor to end of line (consistent with C and D)
 nnoremap Y y$
+" n/N - Center screen after search navigation
 nnoremap n nzzzv
 nnoremap N Nzzzv
+" <Tab> - Auto-indent current line and move down
 nnoremap <Tab> ==1j
+" >/< - Keep visual selection after indent/outdent
 vnoremap > >gv
 vnoremap < <gv
+" <Leader>nn - Toggle line numbers on/off
 nnoremap <silent> <Leader>nn :set number!
+" j/k - Move by display lines unless given a count
 nmap <buffer><silent><expr>j v:count ? 'j' : 'gj'
 nmap <buffer><silent><expr>k v:count ? 'k' : 'gk'
+" <Leader>tt - Open terminal
 nnoremap <silent> <Leader>tt :terminal<CR>
+" <M-j/k> - Move current tab left/right
 nnoremap <silent> <M-j> :tabmove -1<CR>
 nnoremap <silent> <M-k> :tabmove +1<CR>
+" <Leader>te - Create new tab
 nnoremap <silent> <Leader>te :tabnew<CR>
+" <Leader>n - Next buffer
 nnoremap <silent> <Leader>n :bnext<CR>
+" <Leader>tf - Jump to first tab
 nnoremap <silent> <Leader>tf :tabfirst<CR>
+" <Leader>p - Previous buffer
 nnoremap <silent> <Leader>p :bprevious<CR>
+" <Leader>q - Close current tab and switch to previous
 nnoremap <silent> <Leader>q :B<CR>:silent tabclose<CR>gT
+" <Leader>tl - Jump to last accessed tab
 nnoremap <silent> <Leader>tl :execute "tabn ".g:lasttab<CR>
+" <Leader>- - Open new tab with current file's directory
 nnoremap <silent> <Leader>- :tabedit <C-R>=expand("%:p:h")<CR><CR>
+" _ - Split window horizontally and move to new split
 nnoremap _ <C-W>s<C-W><Down>
+" | - Split window vertically and move to new split
 nnoremap <Bar> <C-W>v<C-W><Right>
 
 " ------ autocmd ------
@@ -288,20 +349,11 @@ if $DISPLAY !=? '' && &t_Co == 256
     augroup END
 endif
 
-" ------ adv maps ------
+" ------ Advanced mappings ------
+" <Leader>ss - Strip trailing whitespace from entire file
 nnoremap <silent> <Leader>ss :call StripTrailingWhitespace()<CR>
-vnoremap <Leader>sw :<C-u>call VisualGlobalReplace()<CR>
 
-function! VisualGlobalReplace()
-    normal! "hy
-    let sub = input('global replacement: ')
-    if sub !=? ''
-        let rep = substitute(getreg('h'), '/', '\\/', 'g')
-        execute '%s/'.rep.'/'.sub.'/g'
-    endif
-endfunction
-
-" global replace
+" <Leader>sw - Global replace visually selected text (non-interactive)
 vnoremap <Leader>sw "hy
     \ :let b:sub = input('global replacement: ') <Bar>
     \ if b:sub !=? '' <Bar>
@@ -310,6 +362,7 @@ vnoremap <Leader>sw "hy
     \   unlet b:sub b:rep <Bar>
     \ endif <CR>
 
+" <Leader>cw - Interactive replace visually selected text (with confirmation)
 vnoremap <Leader>cw "hy
     \ :let b:sub = input('interactive replacement: ') <Bar>
     \ if b:sub !=? '' <Bar>
@@ -317,6 +370,9 @@ vnoremap <Leader>cw "hy
     \   execute '%s/'.b:rep.'/'.b:sub.'/gc' <Bar>
     \   unlet b:sub b:rep <Bar>
     \ endif <CR>
+
+" <leader>r - Open Ranger file chooser
+nnoremap <leader>r :<C-U>RangerChooser<CR>
 
 " quit the current buffer and switch to the next
 function! <SID>quitbuffer() abort
@@ -363,26 +419,7 @@ function! <SID>bufferselect(pattern) abort
     endif
 endfunction
 
-"function! <SID>ranger()
-"    let l:temp = tempname()
-"    execute 'silent !xterm -e ranger --choosefiles='.shellescape(l:temp).' $PWD'
-"    if !filereadable(temp)
-"        redraw!
-"        return
-"    endif
-"    let l:names = readfile(l:temp)
-"    if empty(l:names)
-"        redraw!
-"        return
-"    endif
-"    execute 'edit '.fnameescape(l:names[0])
-"    for l:name in l:names[1:]
-"        execute 'argadd '.fnameescape(l:name)
-"    endfor
-"    redraw!
-"endfunction
-
-function! RangeChooser()
+function! RangerChooser()
     let temp = tempname()
     " The option "--choosefiles" was added in ranger 1.5.1. Use the next line
     " with ranger 1.4.2 through 1.5.0 instead.
@@ -411,13 +448,7 @@ function! RangeChooser()
     endfor
     redraw!
 endfunction
-command! -bar RangerChooser call RangeChooser()
-nnoremap <leader>r :<C-U>RangerChooser<CR>
+command! -bar RangerChooser call RangerChooser()
 
-function! TrimWhitespace()
-  let l:save = winsaveview()
-  %s/\s\+$//e
-  call winrestview(l:save)
-endfunction
-
-autocmd BufWritePre * %s/\s\+$//e
+" Auto-strip trailing whitespace on save
+autocmd BufWritePre * call StripTrailingWhitespace()
