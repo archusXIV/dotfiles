@@ -86,7 +86,7 @@ local themes_list = {
     "archlabs", "blacksea", "bwr", "crocus", "delt-dark", "embers-dark",
     "github-dark", "GmnFrost", "gruvbox-dark", "jb-fleet", "jellybeans",
     "monochrome-dark", "melle-julie", "nord", "predawn", "shadesofblue",
-    "simplicity", "tokyo-night", "vim-like", "zenburn",
+    "subtil", "simplicity", "tokyo-night", "vim-like", "zenburn",
     -- lite
     "github-lite", "gruvbox-lite", "yousai-lite", "monochrome-lite"
 }
@@ -108,7 +108,7 @@ local function apply_theme(name)
     end
 end
 
-apply_theme("vim-like")
+apply_theme("jb-fleet")
 ------------------------------------------------------------------------------------------
 ------------------------------------------ FONTS -----------------------------------------
 --[[
@@ -133,7 +133,7 @@ local Bold       = "-Bold.ttf"
 local BoldItalic = "-BoldItalic.ttf"
 ----------------------------------------- sizes ------------------------------------------
 local guiFontSize    = 15
-local regularSize    = 19
+local regularSize    = 17
 local italicSize     = regularSize
 local boldSize       = regularSize
 local boldItalicSize = boldSize
