@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 
 # Author: Barret E 2025 <https://github.com/archusXIV>
-# Script name: ssr_hidden v2.1.4
+# Script name: ssr_hidden v2.1.6
 # License: GPLv2
 #
-# Script to run simplescreenrecorder in hidden mode
+# This script to runs simplescreenrecorder in hidden mode
 # for a determined duration & @screen. (see _Usage function)
-# My input-profiles directory contains:
+# To see your actual input profiles just run ssr_hidden -P
+# My input profiles directory contains:
 # {all_{input,output},left_{input,output},center_{input,output},right_{input,output}}.conf files.
-# For example center_output.conf captures the sound from the speakers
-# and center_input.conf from the microphone.
+# For example center_output.conf captures the sound from the desktop audio
+# and center_input.conf from the microphone, both on "screen=2"
 
 red=$'\e[31m';
 grn=$'\e[32m';
@@ -22,23 +23,35 @@ for dep in pulseaudio simplescreenrecorder; do
     }
 done
 
-trap _Close SIGINT SIGTERM
+trap _Cleanup SIGINT SIGTERM
 
-ssr_fifo="$XDG_RUNTIME_DIR/ssr.fifo"
+config="$XDG_CONFIG_HOME/simplescreenrecorder/ssr_hidden.conf"
+# shellcheck disable=SC1090
+[[ -f $config ]] && source "$config"
+
 profiles_path="$XDG_CONFIG_HOME/simplescreenrecorder/input-profiles"
+profiles=("$profiles_path"/*)
+profiles=("${profiles[@]##*/}")
+profiles=("${profiles[@]%.*}")
 
 _Usage() {
     printf '%s\n' \
-    " Usage:   ${0##*/} -v <volume> -d <duration> -p <profile>" \
+    " Usage:   ${0##*/} [OPTION] [ARG]" \
     " -b <yes/no>       :Activate polybar mic/volume modules (optional)" \
-    " -d <hh:mm:ss>     :Set the video duration" \
+    " -d <hh:mm:ss>     :Set the video duration (required)" \
+    " -f <framrate>     :Change ffplay (webcam) framerate parameter (default:30)" \
     " -l <all>          :List all available input profiles" \
     " -p <profile name> :Set the SimpleScreenRecorder profile to use (omit .conf)" \
-    " -t <hh:mm:ss>     :Set a timer before starting the recording" \
+    " -P <no argument>  :list all available profiles, just so you know" \
+    " -s <yes/no>       :Use the screenkey program to show keyboard strokes (default:no)" \
+    " -t <hh:mm:ss>     :Set a timeout before starting the recording" \
     " -v <volume>       :Set the volume for input/output (default:90)" \
+    " -V <video size>   :This is the webcam window size here and" \
+    "                   the -w option must be set to 'yes' for this option to work (default:320x180)" \
+    " -w <yes/no>       :Activate the webcam functionality using ffplay that comes with ffmpeg" \
     "" \
-    " Example: ${0##*/} -v 80 -d 00:15:30 -p profile_name" \
-    " or:      ${0##*/} -v 80 -d 15:30 -p profile_name"
+    " Example: ${0##*/} -v 80 -d 00:15:30 -p profile_name -w yes -f 60" \
+    " or:      ${0##*/} -v 80 -d 15:30 -p profile_name -w yes -f 60"
     printf '\n%s\n' " Profile(s) should be in $profiles_path" \
     "  ${grn}Audio source(s) currently available:${noc}"
     pactl list sources short | awk '{print "  "$2}'
@@ -48,35 +61,46 @@ _Usage() {
 
 [[ $# -eq 0 || $1 =~ -h|--help ]] && _Usage
 
+: "${ssr_fifo:="$XDG_RUNTIME_DIR"/ssr.fifo}"
 [[ -p $ssr_fifo ]] && rm "$ssr_fifo"
 mkfifo "$ssr_fifo"
 
 # getting user input according to _Usage function.
-while getopts "b:d:l:p:t:v:" opt; do
-    case "${opt}" in
+while getopts "b:d:f:p:s:t:v:V:w:P" opt; do
+    case $opt in
         b) bar="${OPTARG}" ;;
         d) duration="${OPTARG}" ;;
-        l)
-            if ! find "$profiles_path" -name "*.conf" >/dev/null; then
+        f) framerate="${OPTARG}" ;;
+        P)
+            if (( ${#profiles[@]} == 0 )); then
                 printf '\n%s\n' " ${red}No profile found in $profiles_path!${noc}"
                 exit 1
-            else
-                printf '\n%s\n' " Available profiles: "
-                find "$profiles_path" -name "*.conf" -printf '%f\n' \
-                | sort \
-                | sed 's/^/ /;s/.conf//'
+            elif (( ${#profiles[@]} >= 1 )); then
+                printf '\n%s\n' " ${grn}Available profiles: ${noc}"
+                printf '%s\n' "${profiles[@]}"
                 exit 0
             fi
         ;;
         p)
-            profile="${OPTARG}.conf"
-            if ! find "$profiles_path" -name "$profile" >/dev/null; then
-                printf '\n%s\n' " ${red}profile $profile does not exist!${noc}"
-                _Usage
-            fi
+            err=0
+            for profile in "${profiles[@]}"; do
+                if [[ $profile == "${OPTARG}" ]]; then
+                    profile="$profiles_path/${OPTARG}.conf"
+                    break
+                else
+                    ((err++))
+                    (( err == ${#profiles[@]} )) && {
+                        printf '\n%s\n' " ${red}profile ${OPTARG} does not exist!${noc}"
+                        exit 1
+                    }
+                fi
+            done
         ;;
-        t) timer="${OPTARG}" ;;
+        s) screenkey="${OPTARG}" ;;
+        t) timeout="${OPTARG}" ;;
         v) volume="${OPTARG}%" ;;
+        V) video_size="${OPTARG}" ;;
+        w) webcam="${OPTARG}" ;;
         \?)
             echo " ${red}Invalid option -${OPTARG}${noc}" >&2
             exit 1
@@ -86,22 +110,24 @@ done
 
 shift $(( OPTIND - 1 ))
 
+# default values
+: "${bar:=no}"
+: "${framerate:=30}"
+: "${screenkey:=no}"
+: "${volume:=90}"
+: "${webcam:=no}"
+
 [[ -z $duration ]] && {
-    printf '\n%s\n' " ${red}Missing duration...${noc}"
+    printf '\n%s\n' " ${red}Missing video duration...${noc}"
     _Usage
 }
 
-# default values
-: "${bar:=no}"
-: "${volume:="90%"}"
-
 [[ -z $profile ]] && {
     printf '\n'
-    PS3=""$'\n'" ${grn}Select a source profile: ${noc}"
-    select p in $(find "$profiles_path" -type f -printf '%f\n' | sort -d); do
-        if [[ -n ${p+x} ]]; then
-            profile="$p"
-            [[ $profile =~ _output && -z $volume ]] && volume="70%"
+    PS3=""$'\n'" ${grn}Select an input profile: ${noc}"
+    select profile in "${profiles[@]}"; do
+        if [[ -n ${profile+x} ]]; then
+            profile="$profiles_path/$profile.conf"
             break
         else
             _Usage
@@ -110,16 +136,18 @@ shift $(( OPTIND - 1 ))
 }
 
 _IsPolybarActive() {
-    if [[ -n $(pgrep polybar) && $bar == "yes" ]]; then
+    if pgrep polybar >/dev/null && [[ $bar == "yes" ]]; then
         return 0
     else
         return 1
     fi
 }
 
-_BarActions() {
+_PolybarHooks() {
+    local pid
+    # My polybar name is based on the window manager name in use.
     pid=$(pgrep -f "$(wmctrl -m | awk '/Name/{print $2}')"-bar-2)
-    case "$1" in
+    case $1 in
         on)
             if [[ $input == "on" ]]; then
                 polybar-msg -p "$pid" action "#mic-ipc.hook.1"
@@ -134,73 +162,91 @@ _BarActions() {
             polybar-msg -p "$pid" action "#volume-ipc.hook.1"
         ;;
     esac
-
 } >/dev/null 2>&1
 
-_GetInputMute() { pactl get-source-mute @DEFAULT_SOURCE@; }
-_GetOutputMute() { pactl get-sink-mute @DEFAULT_SINK@; }
-_SetInputMute() { pactl set-source-mute @DEFAULT_SOURCE@ "$1"; }
-_SetOutputMute() { pactl set-sink-mute @DEFAULT_SINK@ "$1"; }
-_SetInputVolume() { pactl set-source-volume @DEFAULT_SOURCE@ "$1"; }
-_SetOutputVolume() { pactl set-sink-volume @DEFAULT_SINK@ "$1"; }
-# Getting the current volume level so we can restore it when the recording ends
+# Getting the current volume level so we can restore it when stopping the recording
 read -r currentvolume < <(
     pactl get-sink-volume @DEFAULT_SINK@ \
     | awk 'NR==1 {print $5}'
 )
 
+_SetAudioDevices() {
+
+    __getInputMute() { pactl get-source-mute @DEFAULT_SOURCE@; }
+    __getOutputMute() { pactl get-sink-mute @DEFAULT_SINK@; }
+    __setInputMute() { pactl set-source-mute @DEFAULT_SOURCE@ "$1"; }
+    __setOutputMute() { pactl set-sink-mute @DEFAULT_SINK@ "$1"; }
+    __setInputVolume() { pactl set-source-volume @DEFAULT_SOURCE@ "$1"; }
+    __setOutputVolume() { pactl set-sink-volume @DEFAULT_SINK@ "$1"; }
+
+    case $1 in
+        input-on)
+            __getInputMute | grep -q 'yes' && __setInputMute false
+            __getOutputMute | grep -q 'no' && {
+                __setOutputVolume 0%
+                __setOutputMute true
+            }
+            __setInputVolume "$volume"
+        ;;
+        output-on)
+            __getOutputMute | grep -q 'yes' && __setOutputMute false
+            __getInputMute | grep -q 'no' && {
+                __setInputVolume 0%
+                __setInputMute true
+            }
+            __setOutputVolume "$volume"
+        ;;
+        input-off)
+            __setInputVolume 0%
+            __setInputMute true
+            __setOutputMute false
+            __setOutputVolume "${currentvolume}"
+        ;;
+        output-off)
+            __setOutputVolume "${currentvolume}"
+            __setOutputMute false
+        ;;
+    esac
+
+}
+
 _SetVolume() {
-    case "$1" in
+    # when recording sound from logitech C920,
+    # disabling focus_automatic_continuous
+    # will prevent clicky sounds.
+    command -v v4l2-ctl &> /dev/null && \
+    v4l2-ctl --set-ctrl focus_automatic_continuous=0
+    case $1 in
         on)
             if [[ $profile =~ input ]]; then
-                # when recording sound from logitech C920,
-                # disabling focus_automatic_continuous
-                # will prevent clicky sounds to occur.
-                command -v v4l2-ctl &> /dev/null && \
-                v4l2-ctl --set-ctrl focus_automatic_continuous=0
-                _GetInputMute | grep -q 'yes' && _SetInputMute false
-                _GetOutputMute | grep -q 'no' && {
-                    _SetOutputVolume 0%
-                    _SetOutputMute true
-                }
-                _SetInputVolume "$volume"
+                _SetAudioDevices input-on
                 input=on
-                _IsPolybarActive && _BarActions on
             elif [[ $profile =~ output ]]; then
-                _GetOutputMute | grep -q 'yes' && _SetOutputMute false
-                _GetInputMute | grep -q 'no' && {
-                    _SetInputVolume 0%
-                    _SetInputMute true
-                }
-                _SetOutputVolume "$volume"
+                _SetAudioDevices output-on
                 output=on
-                _IsPolybarActive && _BarActions on
             fi
+            _IsPolybarActive && _PolybarHooks on
             gsettings set org.gnome.desktop.sound event-sounds false
         ;;
         off)
-            if [[ $input == "on" ]]; then
-                _SetInputVolume 0%
-                _SetInputMute true
-                _SetOutputMute false
-                _SetOutputVolume "${currentvolume}"
-                _IsPolybarActive && _BarActions off
-            elif [[ $output == "on" ]]; then
-                _SetOutputVolume "${currentvolume}"
-                _SetOutputMute false
-                _IsPolybarActive && _BarActions off
-            fi
+            # Restoring sound card settings
+            [[ $input == "on" ]] && _SetAudioDevices input-off
+            [[ $output == "on" ]] && _SetAudioDevices output-off
+            _IsPolybarActive && _PolybarHooks off
             gsettings set org.gnome.desktop.sound event-sounds true
         ;;
     esac
 }
 
-_Close() {
+_Cleanup() {
     rm "$ssr_fifo"
+    killall --quiet {ffplay,screenkey}
     _SetVolume off
-    reset
+    tput reset
     exit 0
-}
+} 2> /dev/null
+
+trap _Cleanup SIGINT EXIT
 
 _TimeConverter() {
     IFS=":";
@@ -210,6 +256,10 @@ _TimeConverter() {
     elif [[ $1  =~ ^[0-9]{2}:[0-9]{2}:[0-9]{2}$ ]]; then
         read -r hours minutes seconds <<< "$1"
         total_seconds=$(((10#$hours * 3600) + (10#$minutes * 60 + 10#$seconds)))
+    elif [[ $1 =~ ^[0-9]{2}$ ]]; then
+        # this is done if we define a timeout value in the config/profile
+        read -r seconds <<< "$1"
+        total_seconds=$((10#$seconds))
     else
         unset IFS
         printf '\n%s\n' " ${red}Wrong duration syntax...${noc}"
@@ -218,30 +268,46 @@ _TimeConverter() {
     unset IFS
 }
 
+# display keyboard strokes
+if [[ $screenkey == "yes" ]]; then
+    command -v screenkey >/dev/null && ( screenkey 2>/dev/null ) &
+fi
+
+[[ $webcam == "yes" ]] && {
+    : "${video_size:=320x180}"
+    (
+        ffplay \
+        -f v4l2 \
+        -video_size "$video_size" \
+        -framerate "$framerate" \
+        -i /dev/video0 >/dev/null 2>&1
+    ) &
+}
+
+_SetVolume on
+# We use read instead of sleep
 _Sleep() { read -r -t "$@"; }
 
-[[ -n $timer ]] && {
-    _TimeConverter "$timer"
-    # Giving a negative number to the seq command because
-    # seq only increments but we want to decrement $total_seconds until 0
-    for second in $(seq -"$total_seconds" 0); do
-        clear
-        echo " ${grn}recording will start in: ${second/-/} seconds${noc}"
+[[ -n $timeout ]] && {
+    _TimeConverter "$timeout"
+    for (( i = "$total_seconds"; i >= 0; i-- )); do
+        tput clear
+        printf '%s\n' " ${grn}The screencast will start in: ${i} seconds" \
+            " using: $profile${noc}"
         _Sleep 1
     done
+    unset total_seconds
 }
 
 _TimeConverter "$duration"
 
-[[ -n $volume ]] && _SetVolume on
-
 # the output filename and other settings are written in the selected profile
 simplescreenrecorder \
     --start-hidden \
-    --settingsfile="$profiles_path/$profile" < "$ssr_fifo" &
+    --settingsfile="$profile" < "$ssr_fifo" &
 
-exec 4> "$ssr_fifo"; _Sleep 0.5
+exec 4> "$ssr_fifo"; _Sleep 1
 echo "record-start" >&4; _Sleep "$total_seconds"
-echo "record-save" >&4; _Sleep 0.5
+echo "record-save" >&4; _Sleep 1
 echo "quit" >&4; exec 4>&-
-_Close
+_Cleanup
