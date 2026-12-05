@@ -1,0 +1,63 @@
+#
+# ~/.config/screencaster/config
+# This is a general configuration used by screencaster.
+# If a profile is provided in the command line
+# then it will overwrite some of the settings
+# from this configuration file, so be aware.
+# Profile should be in ~/.config/screencaster/profiles.d/*.conf
+
+# set a default video output file path/name,
+# if not set then $HOME/screencaster_$(date +%Y-%m-%d_%H:%M:%S).mkv is the destination path.
+output_file="$HOME/Documents/Videos/Xsessions/screencaster_$(date +%Y-%m-%d_%H:%M:%S).mp4"
+
+# alsa_input.usb-046d_HD_Pro_Webcam_C920_D52351EF-02.analog-stereo
+# alsa_output.pci-0000_15_00.6.analog-stereo.monitor
+# if empty or no profile is provided then we will be prompted. (pulseaudio)
+audio_source=
+
+# set the default monitor to capture,
+# DisplayPort-0, DisplayPort-1, DisplayPort-2
+# if empty we will be prompted.
+monitor=
+
+# the video resolution (default:1920x1080)
+resolution=
+
+# this setting is for the video quality but also
+# applied to the ffplay webcam functionality if used
+framerate=60
+
+# placebo, veryslow, slower, slow, medium (default),
+# fast, faster, veryfast, superfast or ultrafast
+preset=medium
+
+# if we noticed a delay between audio and video (in milliseconds)
+audio_delay=100
+
+# the number of decibels (Db) to add to the final result
+nDb=3
+
+# audio filter added in the ffmpeg command line.
+# compressor, cutfreq or denoiser (only one at a time)
+filter=compressor
+
+# if no set then the default volume=90 (%)
+volume=80
+
+# if installed, screenkey can be invoked (yes/no)
+screenkey=no
+
+# use the ffplay program to simulate a webcam window (yes/no)
+# ffplay should be installed as it requires ffmpeg.
+webcam=no
+
+# ffplay window size
+video_size=320x180
+
+# timeout before the recording starts (in seconds)
+# !!! value greater than 99 won't work !!!
+timeout=10
+
+# change the polybar volume module to match the chosen level
+bar=yes
+

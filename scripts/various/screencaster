@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Author: Barret E 2026 <https://github.com/archusXIV>
-# Script name: screencaster v1.2.2
+# Script name: screencaster v1.2.5
 # License: GPlv2
 #
 # This script records the chosen screen with both video and audio
@@ -11,26 +11,26 @@
 # If -m or -a is not provided, we will be prompt to set those required parameters.
 # Recording multiple monitors at once can be done by providing the -r option
 # followed by the string 'max', so you won't be prompted to choose a monitor.
+# A profile can also be use to set or overwrite command line parameters.
 # Use Ctrl+C to end the script if launched with -l or -w options
 # See the _Usage function for more options/infos.
-# You can also check the filters parameters and change them in the FILTERS array @line 110.
+# You can also check the filters parameters and change them in the FILTERS array @line 165.
 
+# shellcheck disable=SC1090
 # colors
 red=$'\e[31m'
 grn=$'\e[32m'
 noc=$'\e[0m'
 
-reset
-declare -a dependencies=( awk ffmpeg pulseaudio xrandr )
+tput reset
+declare -a deps=( awk ffmpeg ffplay pulseaudio xrandr )
 
-for dependency in "${dependencies[@]}"; do
-    command -v "${dependency}" >/dev/null || {
-        printf '%s\n' " ${red}$dependency isn't installed, exiting.${noc}"
+for dep in "${deps[@]}"; do
+    command -v "${dep}" >/dev/null || {
+        printf '%s\n' " ${red}$dep isn't installed, exiting.${noc}"
         exit 127
     }
 done
-
-now=$(date +%Y-%m-%d_%H:%M:%S)
 
 mapfile -t active_monitors < <(
     xrandr --listactivemonitors | awk 'NR>1 {print $NF}'
@@ -45,10 +45,12 @@ mapfile -t audio_sources < <(pactl list sources short | awk '{print  $2}')
 # getting actual terminal size
 read -r rows cols < <(stty size)
 
+now=$(date +%Y-%m-%d_%H:%M:%S)
+
 _Usage() {
     # setting a minimum window size to display this _Usage function correctly
     # wmctrl -r :ACTIVE: -e "5,-1,-1,1100,700" >/dev/null 2>&1
-    echo -ne '\e[8;30;108t'
+    echo -ne '\e[8;32;108t'
     echo
     printf '%s\n' \
     " Usage: ${0##*/} [OPTIONS] [ARGS]" \
@@ -56,34 +58,46 @@ _Usage() {
     " -a <audio source>   :See down below available sources (required!)" \
     " -b <yes/no>         :Activate polybar mic/volume modules (default:no)" \
     " -d <audio delay>    :If needed, to sync audio/video in milliseconds (default:100)" \
-    " -D <add decibells>  :Number of decibells to add for the final result (default:1)" \
-    " -f <audio filter>   :compressor, denoiser, cutfreq (only one filter at a time)" \
-    " -F <framerate>      :change ffmpeg framerate parameter (default:30)" \
+    " -D <add decibels>   :Number of decibels to add for the final result (default:1)" \
+    " -f <audio filter>   :compressor, denoiser or cutfreq (only one filter can be used)" \
+    " -F <framerate>      :Change ffmpeg framerate parameter (default:30)" \
     " -h|--help           :Print this message and exit" \
     " -l <duration>       :How long the screencast should last (format = HH:MM:SS)" \
+    " -L <no argument>    :List available profiles" \
     " -m <monitor name>   :Example: HDMI-A-0 (required!)" \
-    " -o <filename>       :Output file (default:$HOME/screencast_$now.mkv)" \
-    " -p <preset ratio>   :Set the video quality (default:veryfast)" \
+    " -o <filename>       :Output file (default:$HOME/screencaster_$now.mkv)" \
+    " -p <preset ratio>   :Set the video quality (default:medium)" \
+    " -P <profile name>   :Set the profile configuration to use (omit .conf)" \
     " -r <resolution>     :Set the screen resolution (default:1920x1080)" \
+    " -s <yes/no>         :Use the screenkey program to show keyboard strokes (default:no)" \
     " -t <duration>       :Set a timer before starting the recording (format = HH:MM:SS)" \
     " -v <volume>         :Set the audio source level (in percentage) using pactl (default:90)" \
-    " -w <webcam/prog>    :Set a webcam program or script to display your own face" \
+    " -V <video size>     :-w option must be set to 'yes' to enable this option (default:320x180)" \
+    " -w <yes/no>         :Activate the webcam functionality using ffplay that comes with ffmpeg" \
     "" \
     "  ${grn}Audio source(s) currently available:${noc}" \
     "${audio_sources[@]}" \
     "" \
     "  ${grn}Maximum screen resolution: ${noc}$max_resolution" \
-    "  (if you have multiple monitors and want to use them all, do not use -m monitor)" \
-    "  ${grn}Example: ${grn}screencaster ${red}-r max ${grn}etc...${noc}"
+    "  (if you have multiple monitors and want to grab them all, do not use -m monitor)" \
+    "  ${grn}Example: ${grn}${0##*/} ${red}-r max ${grn}etc...${noc}"
     exit 1
 }
 
 [[ $# -eq 0 || $1 =~ -h|--help ]] && _Usage
 
-trap '_EndScreencast' SIGINT SIGTERM EXIT
+config="$XDG_CONFIG_HOME/screencaster/config"
+[[ -f $config ]] && source "$config"
+
+profiles_path="$XDG_CONFIG_HOME/screencaster/profiles.d"
+[[ -d $profiles_path ]] && {
+    profiles=("$profiles_path"/*)
+    profiles=("${profiles[@]##*/}")
+    profiles=("${profiles[@]%.*}")
+}
 
 # Parsing arguments
-while getopts "a:b:d:D:f:F:l:m:o:p:r:t:v:w:" opt; do
+while getopts "a:b:d:D:f:F:l:Lm:o:p:P:r:s:t:v:V:w:" opt; do
     case $opt in
         a) audio_source="${OPTARG}" ;;
         b) bar="${OPTARG}" ;;
@@ -92,18 +106,62 @@ while getopts "a:b:d:D:f:F:l:m:o:p:r:t:v:w:" opt; do
         f) filter="${OPTARG}" ;;
         F) framerate="${OPTARG}" ;;
         l) length="${OPTARG}" ;;
+        L)
+            if (( ${#profiles[@]} == 0 )); then
+                printf '\n%s\n' " ${red}No profile found in $profiles_path!${noc}"
+                exit 1
+            elif (( ${#profiles[@]} >= 1 )); then
+                printf '\n%s\n' " ${grn}screencaster available profiles: ${noc}"
+                printf '%s\n' "${profiles[@]}"
+                exit
+            fi
+        ;;
         m) monitor="${OPTARG}" ;;
         o) output_file="${OPTARG}" ;;
         p) preset="${OPTARG}";;
+        P)
+            err=0
+            for profile in "${profiles[@]}"; do
+                if [[ $profile == "${OPTARG}" ]]; then
+                    profile="$profiles_path/${OPTARG}.conf"
+                    source "$profile"
+                else
+                    ((err++))
+                    (( err == ${#profiles[@]} )) && {
+                        printf '\n%s\n' " ${red}profile ${OPTARG} does not exist!${noc}"
+                        sleep 3
+                        exit 1
+                    }
+                fi
+            done
+        ;;
         r) resolution="${OPTARG}" ;;
-        t) timer="${OPTARG}" ;;
+        s) screenkey="${OPTARG}" ;;
+        t) timeout="${OPTARG}" ;;
         v) volume="${OPTARG}" ;;
+        V) video_size="${OPTARG}" ;;
         w) webcam="${OPTARG}" ;;
         *) _Usage ;;
     esac
 done
 
 shift $((OPTIND - 1))
+
+# catching events as earlier as possible
+trap '_EndScreencast' SIGINT SIGTERM EXIT
+
+# Default values if not set
+: "${audio_delay:=100}"
+: "${bar:=no}"
+: "${framerate:=30}"
+: "${ndB:=1}"
+: "${output_file:=$HOME/${0##*/}_$now.mkv}"
+: "${preset:=medium}"
+: "${resolution:=1920x1080}"
+: "${screenkey:=no}"
+: "${volume:=90}"
+: "${video_size:=320x180}"
+: "${webcam:=no}"
 
 # Change these parameters to your likings.
 # FFT-based (denoiser filter in dB)
@@ -112,16 +170,6 @@ declare -A FILTERS=(
     [cutfreq]="highpass=200,lowpass=5000"
     [denoiser]="afftdn=nf=-25"
 )
-
-# Default values
-: "${audio_delay:=100}"
-: "${bar:=no}"
-: "${framerate:=30}"
-: "${ndB:=1}"
-: "${output_file:=$HOME/screencast_$now.mkv}"
-: "${preset:=veryfast}"
-: "${resolution:=1920x1080}"
-: "${volume:=90}"
 
 # Validate filter if provided
 if [[ -n $filter ]]; then
@@ -146,9 +194,9 @@ fi
 [[ -z $monitor ]] && {
     printf '\n'
     PS3=""$'\n'" ${grn}Select a monitor: ${noc}"
-    select m in "${active_monitors[@]}"; do
-        if [[ -n ${m+x} ]]; then
-            monitor="$m"
+    select mon in "${active_monitors[@]}"; do
+        if [[ -n ${mon+x} ]]; then
+            monitor=$mon
             break
         else
             _Usage
@@ -160,10 +208,9 @@ fi
 [[ -z $audio_source ]] && {
     printf '\n'
     PS3=""$'\n'" ${grn}Select an audio source: ${noc}"
-    select a in "${audio_sources[@]}"; do
-        if [[ -n ${a+x} ]]; then
-            audio_source="$a"
-            [[ $audio_source =~ output && -z $volume ]] && volume=50
+    select source in "${audio_sources[@]}"; do
+        if [[ -n ${source+x} ]]; then
+            audio_source=$source
             break
         else
             _Usage
@@ -171,15 +218,9 @@ fi
     done
 }
 
-_IsPolybarActive() {
-    if pgrep polybar >/dev/null && [[ $bar == "yes" ]]; then
-        return 0
-    else
-        return 1
-    fi
-}
-
-_BarActions() {
+_PolybarHooks() {
+    local pid
+    # My polybar name is based on the window manager name in use.
     pid=$(pgrep -f "$(wmctrl -m | awk '/Name/{print $2}')"-bar-2)
     case $1 in
         on)
@@ -198,60 +239,83 @@ _BarActions() {
     esac
 } >/dev/null 2>&1
 
-_GetInputMute() { pactl get-source-mute @DEFAULT_SOURCE@; }
-_GetOutputMute() { pactl get-sink-mute @DEFAULT_SINK@; }
-_SetInputMute() { pactl set-source-mute @DEFAULT_SOURCE@ "$1"; }
-_SetOutputMute() { pactl set-sink-mute @DEFAULT_SINK@ "$1"; }
-_SetInputVolume() { pactl set-source-volume @DEFAULT_SOURCE@ "$1"; }
-_SetOutputVolume() { pactl set-sink-volume @DEFAULT_SINK@ "$1"; }
+_IsPolybarActive() {
+    if pgrep polybar >/dev/null && [[ $bar == "yes" ]]; then
+        return 0
+    else
+        return 1
+    fi
+}
+
 # Getting the current volume level so we can restore it when stopping the recording
 read -r currentvolume < <(
     pactl get-sink-volume @DEFAULT_SINK@ \
     | awk 'NR==1 {print $5}'
 )
 
+_SetAudioDevices() {
+
+    __getInputMute() { pactl get-source-mute @DEFAULT_SOURCE@; }
+    __getOutputMute() { pactl get-sink-mute @DEFAULT_SINK@; }
+    __setInputMute() { pactl set-source-mute @DEFAULT_SOURCE@ "$1"; }
+    __setOutputMute() { pactl set-sink-mute @DEFAULT_SINK@ "$1"; }
+    __setInputVolume() { pactl set-source-volume @DEFAULT_SOURCE@ "$1"; }
+    __setOutputVolume() { pactl set-sink-volume @DEFAULT_SINK@ "$1"; }
+
+    case $1 in
+        input-on)
+            __getInputMute | grep -q 'yes' && __setInputMute false
+            __getOutputMute | grep -q 'no' && {
+                __setOutputVolume 0%
+                __setOutputMute true
+            }
+            __setInputVolume "$volume"%
+        ;;
+        output-on)
+            __getOutputMute | grep -q 'yes' && __setOutputMute false
+            __getInputMute | grep -q 'no' && {
+                __setInputVolume 0%
+                __setInputMute true
+            }
+            __setOutputVolume "$volume"%
+        ;;
+        input-off)
+            __setInputVolume 0%
+            __setInputMute true
+            __setOutputMute false
+            __setOutputVolume "${currentvolume}"
+        ;;
+        output-off)
+            __setOutputVolume "${currentvolume}"
+            __setOutputMute false
+        ;;
+    esac
+
+}
+
 _SetVolume() {
+    # when recording sound from logitech C920,
+    # disabling focus_automatic_continuous
+    # will prevent clicky sounds.
+    command -v v4l2-ctl &> /dev/null && \
+    v4l2-ctl --set-ctrl focus_automatic_continuous=0
     case $1 in
         on)
             if [[ $audio_source =~ input ]]; then
-                # when recording sound from logitech C920,
-                # disabling focus_automatic_continuous
-                # will prevent clicky sounds.
-                command -v v4l2-ctl &> /dev/null && \
-                v4l2-ctl --set-ctrl focus_automatic_continuous=0
-                _GetInputMute | grep -q 'yes' && _SetInputMute false
-                _GetOutputMute | grep -q 'no' && {
-                    _SetOutputVolume 0%
-                    _SetOutputMute true
-                }
-                _SetInputVolume "$volume"%
+                _SetAudioDevices input-on
                 input=on
-                _IsPolybarActive && _BarActions on
             elif [[ $audio_source =~ output ]]; then
-                _GetOutputMute | grep -q 'yes' && _SetOutputMute false
-                _GetInputMute | grep -q 'no' && {
-                    _SetInputVolume 0%
-                    _SetInputMute true
-                }
-                _SetOutputVolume "$volume"%
+                _SetAudioDevices output-on
                 output=on
-                _IsPolybarActive && _BarActions on
             fi
+            _IsPolybarActive && _PolybarHooks on
             gsettings set org.gnome.desktop.sound event-sounds false
-            ;;
+        ;;
         off)
-            [[ $input == "on" ]] && {
-                _SetInputVolume 0%
-                _SetInputMute true
-                _SetOutputMute false
-                _SetOutputVolume "${currentvolume}"
-                _IsPolybarActive && _BarActions off
-            }
-            [[ $output == "on" ]] && {
-                _SetOutputVolume "${currentvolume}"
-                _SetOutputMute false
-                _IsPolybarActive && _BarActions off
-            }
+            # Restoring sound card settings
+            [[ $input == "on" ]] && _SetAudioDevices input-off
+            [[ $output == "on" ]] && _SetAudioDevices output-off
+            _IsPolybarActive && _PolybarHooks off
             gsettings set org.gnome.desktop.sound event-sounds true
         ;;
     esac
@@ -260,49 +324,69 @@ _SetVolume() {
 # Get monitor position (xrandr output)
 monitor_position=$(
     xrandr \
-    | awk -v m="$monitor" '
-        $0 ~ m {split($3, a, "[+]");
+    | awk -v mon="$monitor" '
+        $0 ~ mon {split($3, a, "[+]");
         print a[2] "," a[3]}
     '
 )
 
 if [[ -z $monitor_position ]]; then
     printf '\n%s\n' " ${red}Could not determine monitor position for $monitor${noc}"
+    sleep 4
     exit 1
 else
-    x=${monitor_position%,*}
-    y=${monitor_position#*,}
+    X=${monitor_position%,*}
+    Y=${monitor_position#*,}
 fi
 
 _SetVolume on
 
+# display keyboard strokes
+if [[ $screenkey == "yes" ]]; then
+    command -v screenkey >/dev/null && ( screenkey 2>/dev/null ) &
+fi
+
+pids="/tmp/screencast_pids"
+[[ $webcam == "yes" ]] && {
+    : "${video_size:=320x180}"
+    # running a process in a subshell heps us to get its pid
+    # and be able to terminate it at the end of the screencast.
+    (
+        ffplay \
+        -f v4l2 \
+        -video_size "$video_size" \
+        -framerate "$framerate" \
+        -i /dev/video0 >/dev/null 2>&1
+    ) &
+    echo $! >> "$pids"
+}
+
 # Translating user input into seconds
-_TimeConverter() {
+_TranslateInSeconds() {
     IFS=":";
-    if [[ $1 =~ ^[0-9]{2}:[0-9]{2}$ ]]; then
-        read -r minutes seconds <<< "$1"
+    if [[ $1 =~ ^[0-9]{2}$ ]]; then
+        # this is done if we define a timeout value in the config/profile
+        read -r seconds <<< "$1"
         # we should consider bash managing octals.
+        total_seconds=$((10#$seconds))
+    elif [[ $1 =~ ^[0-9]{2}:[0-9]{2}$ ]]; then
+        read -r minutes seconds <<< "$1"
         total_seconds=$(((10#$minutes * 60) + 10#$seconds))
     elif [[ $1 =~ ^[0-9]{2}:[0-9]{2}:[0-9]{2}$ ]]; then
         read -r hours minutes seconds <<< "$1"
         total_seconds=$(((10#$hours * 3600) + (10#$minutes * 60 + 10#$seconds)))
     else
         unset IFS
-        printf '\n%s\n' " ${red}Wrong duration format...${noc}"
+        printf '\n%s\n' " ${red}$1: Wrong duration format...${noc}"
         sleep 2
         _Usage
     fi
     unset IFS
 }
 
-[[ -n $webcam ]] && {
-    "$webcam" &
-    echo $! > /tmp/screencast_pids
-}
-
-[[ -n $timer ]] && {
-    _TimeConverter "$timer"
-    for ((i="$total_seconds";i>0;i--)); do
+[[ -n $timeout ]] && {
+    _TranslateInSeconds "$timeout"
+    for (( i = "$total_seconds"; i >= 0; i-- )); do
         clear
         printf '%s\n' " ${grn}screencast will start in: ${i} seconds" \
             " on monitor: $monitor${noc}"
@@ -316,27 +400,28 @@ _EndScreencast() {
     echo -ne "\e[8;${rows};${cols}t"
     _SetVolume off
     {
+        killall --quiet screenkey
         kill -TERM "$(pidof ffmpeg)"
-        while read -r line; do kill -TERM "$line"; done < /tmp/screencast_pids
-        rm /tmp/screencast_pids
+        while read -r line; do kill -TERM "$line"; done < "$pids"
+        rm "$pids"
     } 2> /dev/null
-    reset
+    tput reset
     notify-send 'screencast is over'
-    exit
+    exit 0
 }
 
 [[ -n $length ]] && {
-    _TimeConverter "$length"
-    printf '%s\n' " ${grn}Screencast will last for: $total_seconds seconds${noc}"
-    sleep 2
+    _TranslateInSeconds "$length"
+    printf '%s\n' " ${grn}Screencast will last for: $length ${noc}"
+    sleep 1
     # Start a background timer process and save its PID
     (
-        for ((i=1;i<="$total_seconds";i++)); do
+        for (( i = 1; i <= "$total_seconds"; i++ )); do
             sleep 1
         done
         _EndScreencast
     ) &
-    echo $! >> /tmp/screencast_pids
+    echo $! >> "$pids"
 }
 
 # wmctrl -r :ACTIVE: -e "5,-1,-1,1350,130" >/dev/null 2>&1
@@ -344,11 +429,9 @@ echo -ne '\e[8;5;133t'
 
 ffmpeg \
     -y \
-    -thread_queue_size 512 \
     -video_size "$resolution" \
     -framerate "$framerate" \
-    -f x11grab -i :0.0+"$x","$y" \
-    -thread_queue_size 512 \
+    -f x11grab -i :0.0+"$X","$Y" \
     -f pulse -i "$audio_source" \
     -af "${audio_delay:+adelay=${audio_delay}|${audio_delay}}${audio_delay:+,}volume=${ndB}dB${filter:+,}${filter}" \
     -c:v libx264 \
@@ -358,6 +441,7 @@ ffmpeg \
     -b:a 128k \
     -async 1 \
     -fps_mode cfr \
+    -thread_queue_size 512 \
     "$output_file"
 
 [[ -z $length ]] && _EndScreencast
